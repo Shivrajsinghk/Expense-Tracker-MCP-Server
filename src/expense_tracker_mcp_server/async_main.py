@@ -11,6 +11,13 @@ from fastmcp import FastMCP
 TEMP_DIR = tempfile.gettempdir()
 DB_PATH = os.path.join(TEMP_DIR, "expenses.db")
 
+print("Database path:", DB_PATH)
+print("Database exists:", os.path.exists(DB_PATH))
+print("Directory writable:", os.access(os.path.dirname(DB_PATH), os.W_OK))
+
+if os.path.exists(DB_PATH):
+    print("Database writable:", os.access(DB_PATH, os.W_OK))
+
 CATEGORIES_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "categories.json"
