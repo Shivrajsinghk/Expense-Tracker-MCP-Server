@@ -52,15 +52,19 @@ def summarize_expenses(start_date, end_date, category=None):
         query = ('''
             SELECT CATEGORY, SUM(amount) AS total_amount
             FROM expenses
-            WHERE data BETWEEN ? AND ?
+            WHERE date BETWEEN ? AND ?
         ''')
         params = [start_date, end_date]
+
         if category:
-            query += '''
-            AND category = ?
-            GROUP BY category ORDER BY category
-            '''
+            query += ' AND LOWER(category) = LOWER(?)'
             params.append(category)
+
+        query += '''
+            GROUP BY category
+            ORDER BY category
+        '''
+
         cur = c.execute(query, params)
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
