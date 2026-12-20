@@ -1,110 +1,150 @@
-import sqlite3
+
 import os
 from pathlib import Path
+
+import libsql
+from dotenv import load_dotenv
 from fastmcp import FastMCP
 
-# Database configuration
+# Load local .env (Horizon supplies its own environment variables)
 BASE_DIR = Path(__file__).resolve().parent
-
-DB_PATH = Path(
-    os.getenv("EXPENSES_DB_PATH", str(BASE_DIR / "expenses.db"))
-)
+load_dotenv()
 
 CATEGORIES_PATH = BASE_DIR / "categories.json"
 
-# Ensure the database directory exists
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+TURSO_DATABASE_URL = os.getenv("TURSO_DATABASE_URL")
+TURSO_AUTH_TOKEN = os.getenv("TURSO_AUTH_TOKEN")
+
+if not TURSO_DATABASE_URL or not TURSO_AUTH_TOKEN:
+    raise RuntimeError(
+        "Missing TURSO_DATABASE_URL or TURSO_AUTH_TOKEN environment variable"
+    )
 
 mcp = FastMCP(name="Expense Tracker")
 
 
+# Database connection
 def get_db_connection():
-    return sqlite3.connect(str(DB_PATH), timeout=30)
+    return libsql.connect(
+        database=TURSO_DATABASE_URL,
+        auth_token=TURSO_AUTH_TOKEN
+    )
 
 
+# Database initialization
 def init_db():
-    with get_db_connection() as c:
-        c.execute('''
-            CREATE TABLE IF NOT EXISTS expenses(
+    conn = get_db_connection()
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS expenses (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 date TEXT NOT NULL,
                 amount REAL NOT NULL,
                 category TEXT NOT NULL,
-                subcategory TEXT DEFAULT "",
-                note TEXT DEFAULT ""
+                subcategory TEXT DEFAULT '',
+                note TEXT DEFAULT ''
             )
-        ''')
+        """)
+        conn.commit()
+        print("Turso database initialized successfully.")
+    finally:
+        conn.close()
 
 
 init_db()
 
 
+# Add expense
 @mcp.tool()
-def add_expense(date, amount, category, subcategory='', note=''):
-    """Add a new expense entry to the Database."""
+def add_expense(date, amount, category, subcategory="", note=""):
+    """Add a new expense entry to the Turso database."""
 
-    with get_db_connection() as c:
-        cur = c.execute('''
-            INSERT INTO expenses(date, amount, category, subcategory, note)
+    conn = get_db_connection()
+    try:
+        cur = conn.execute("""
+            INSERT INTO expenses
+            (date, amount, category, subcategory, note)
             VALUES (?, ?, ?, ?, ?)
-        ''', (date, amount, category, subcategory, note))
+        """, (date, amount, category, subcategory, note))
+
+        expense_id = cur.lastrowid
+        conn.commit()
 
         return {
-            'status': 'ok',
-            'id': cur.lastrowid,
-            'message': 'Expense added successfully'
+            "status": "success",
+            "id": expense_id,
+            "message": "Expense added successfully"
         }
+    finally:
+        conn.close()
 
 
+# List expenses
 @mcp.tool()
 def list_expenses(start_date, end_date):
-    """List all the expense entries from the Database."""
+    """List expenses within an inclusive date range."""
 
-    with get_db_connection() as c:
-        cur = c.execute('''
+    conn = get_db_connection()
+    try:
+        cur = conn.execute("""
             SELECT id, date, amount, category, subcategory, note
             FROM expenses
             WHERE date BETWEEN ? AND ?
-            ORDER BY id
-        ''', (start_date, end_date))
+            ORDER BY date DESC, id DESC
+        """, (start_date, end_date))
 
         cols = [d[0] for d in cur.description]
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
+    finally:
+        conn.close()
 
 
+# Summarize expenses
 @mcp.tool()
 def summarize_expenses(start_date, end_date, category=None):
-    """Summarizes the expenses according to the category."""
+    """Summarize expenses by category."""
 
-    with get_db_connection() as c:
-        query = '''
-            SELECT category, SUM(amount) AS total_amount
+    conn = get_db_connection()
+    try:
+        query = """
+            SELECT category,
+                   SUM(amount) AS total_amount,
+                   COUNT(*) AS count
             FROM expenses
             WHERE date BETWEEN ? AND ?
-        '''
+        """
 
         params = [start_date, end_date]
 
         if category:
-            query += ' AND LOWER(category) = LOWER(?)'
+            query += " AND LOWER(category) = LOWER(?)"
             params.append(category)
 
-        query += '''
+        query += """
             GROUP BY category
-            ORDER BY category
-        '''
+            ORDER BY total_amount DESC
+        """
 
-        cur = c.execute(query, params)
+        cur = conn.execute(query, params)
         cols = [d[0] for d in cur.description]
 
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
+    finally:
+        conn.close()
 
 
-@mcp.resource('expense://categories', mime_type='application/json')
+# Categories resource
+@mcp.resource("expense://categories", mime_type="application/json")
 def categories():
-    with open(CATEGORIES_PATH, 'r', encoding='utf-8') as f:
+    """Return available expense categories."""
+
+    with open(CATEGORIES_PATH, "r", encoding="utf-8") as f:
         return f.read()
 
 
-if __name__ == '__main__':
-    mcp.run(transport='http', host='0.0.0.0', port=8000)
+if __name__ == "__main__":
+    mcp.run(
+        transport="http",
+        host="0.0.0.0",
+        port=8000
+    )

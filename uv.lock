@@ -336,6 +336,7 @@ dependencies = [
     { name = "aiosqlite" },
     { name = "fastmcp" },
     { name = "libsql" },
+    { name = "python-dotenv" },
 ]
 
 [package.metadata]
@@ -343,6 +344,7 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
     { name = "fastmcp", specifier = ">=4.2.10" },
     { name = "libsql", specifier = ">=0.1.11" },
+    { name = "python-dotenv", specifier = ">=1.2.4" },
 ]
 
 [[package]]
